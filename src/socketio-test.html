@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Socket.io Test - Live Score</title>
+    <!-- Load Socket.io from YOUR server -->
+    <script src="http://localhost:5000/socket.io/socket.io.js"></script>
+    <style>
+        /* Same CSS as before */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 20px;
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            padding: 30px;
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 32px;
+        }
+        .status-box {
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-weight: bold;
+            text-align: center;
+        }
+        .status-disconnected {
+            background: #fee;
+            color: #c33;
+            border: 2px solid #fcc;
+        }
+        .status-connected {
+            background: #efe;
+            color: #3c3;
+            border: 2px solid #cfc;
+        }
+        .input-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-weight: 600;
+        }
+        input {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-size: 16px;
+        }
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        button {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-bottom: 10px;
+            transition: transform 0.2s;
+        }
+        button:hover {
+            transform: translateY(-2px);
+        }
+        button:active {
+            transform: translateY(0);
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .log-box {
+            background: #f5f5f5;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            padding: 15px;
+            height: 300px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            margin-top: 20px;
+        }
+        .log-entry {
+            padding: 8px;
+            margin-bottom: 5px;
+            border-radius: 5px;
+        }
+        .log-info {
+            background: #e3f2fd;
+            color: #1976d2;
+        }
+        .log-success {
+            background: #e8f5e9;
+            color: #388e3c;
+        }
+        .log-error {
+            background: #ffebee;
+            color: #c62828;
+        }
+        .log-update {
+            background: #fff3e0;
+            color: #f57c00;
+            font-weight: bold;
+        }
+        .score-display {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+            display: none;
+        }
+        .score-display.active {
+            display: block;
+        }
+        .score-row {
+            display: flex;
+            justify-content: space-between;
+            margin: 10px 0;
+            font-size: 18px;
+        }
+        .timestamp {
+            font-size: 11px;
+            color: #999;
+            margin-left: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏏 Socket.io Live Score Tester</h1>
+        
+        <!-- Connection Status -->
+        <div id="status" class="status-box status-disconnected">
+            ❌ Disconnected
+        </div>
+
+        <!-- Match ID Input -->
+        <div class="input-group">
+            <label for="matchId">Match ID (Get from API /api/matches):</label>
+            <input type="text" id="matchId" placeholder="68f5d33f01e83ab858b73d3" value="68f5d33f01e83ab858b73d3">
+        </div>
+
+        <!-- Control Buttons -->
+        <button id="connectBtn" onclick="connectSocket()">🔌 Connect to Server</button>
+        <button id="joinBtn" onclick="joinMatch()" disabled>📍 Join Match Room</button>
+        <button id="leaveBtn" onclick="leaveMatch()" disabled>👋 Leave Match Room</button>
+        <button onclick="clearLogs()">🗑️ Clear Logs</button>
+
+        <!-- Live Score Display -->
+        <div id="scoreDisplay" class="score-display">
+            <h3 style="margin-bottom: 15px;">📊 Live Score</h3>
+            <div id="scoreContent"></div>
+        </div>
+
+        <!-- Event Logs -->
+        <div class="log-box" id="logBox">
+            <div class="log-entry log-info">
+                📝 Ready to test Socket.io connection...
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let socket = null;
+        let currentMatchId = null;
+
+        function addLog(message, type = 'info') {
+            const logBox = document.getElementById('logBox');
+            const timestamp = new Date().toLocaleTimeString();
+            const logEntry = document.createElement('div');
+            logEntry.className = `log-entry log-${type}`;
+            logEntry.innerHTML = `<span class="timestamp">[${timestamp}]</span> ${message}`;
+            logBox.appendChild(logEntry);
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            const statusBox = document.getElementById('status');
+            const connectBtn = document.getElementById('connectBtn');
+            const joinBtn = document.getElementById('joinBtn');
+            
+            if (connected) {
+                statusBox.className = 'status-box status-connected';
+                statusBox.innerHTML = '✅ Connected to Socket.io';
+                connectBtn.disabled = true;
+                joinBtn.disabled = false;
+            } else {
+                statusBox.className = 'status-box status-disconnected';
+                statusBox.innerHTML = '❌ Disconnected';
+                connectBtn.disabled = false;
+                joinBtn.disabled = true;
+                document.getElementById('leaveBtn').disabled = true;
+            }
+        }
+
+        function connectSocket() {
+            if (socket && socket.connected) {
+                addLog('Already connected!', 'info');
+                return;
+            }
+
+            addLog('🔌 Connecting to http://localhost:5000...', 'info');
+            
+            // Connect using Socket.io client loaded from server
+            socket = io('http://localhost:5000', {
+                transports: ['websocket', 'polling']
+            });
+
+            // Connection successful
+            socket.on('connect', () => {
+                addLog(`✅ Connected successfully! Socket ID: ${socket.id}`, 'success');
+                updateStatus(true);
+            });
+
+            // Connection failed
+            socket.on('connect_error', (error) => {
+                addLog(`❌ Connection failed: ${error.message}`, 'error');
+                addLog('💡 Make sure your backend is running on port 5000', 'info');
+                updateStatus(false);
+            });
+
+            // Disconnected
+            socket.on('disconnect', () => {
+                addLog('❌ Disconnected from server', 'error');
+                updateStatus(false);
+                document.getElementById('scoreDisplay').classList.remove('active');
+            });
+
+            // Joined match room
+            socket.on('joined-match', (data) => {
+                addLog(`✅ Successfully joined match room: ${data.matchId}`, 'success');
+                document.getElementById('leaveBtn').disabled = false;
+                document.getElementById('scoreDisplay').classList.add('active');
+            });
+
+            // Score update received
+            socket.on('score-update', (data) => {
+                addLog(`🔥 LIVE SCORE UPDATE RECEIVED!`, 'update');
+                addLog(`Match: ${data.matchId}`, 'update');
+                addLog(`Status: ${data.status}`, 'update');
+                displayScore(data.score);
+            });
+
+            // Toss update
+            socket.on('toss-update', (data) => {
+                addLog(`🎲 Toss updated: ${JSON.stringify(data.toss)}`, 'update');
+            });
+
+            // Match ended
+            socket.on('match-ended', (data) => {
+                addLog(`🏁 MATCH ENDED!`, 'update');
+                addLog(`Result: ${JSON.stringify(data.result)}`, 'update');
+            });
+
+            // Match created
+            socket.on('match-created', (data) => {
+                addLog(`✨ New match created: ${data.data.matchNumber}`, 'info');
+            });
+
+            // Match deleted
+            socket.on('match-deleted', (data) => {
+                addLog(`🗑️ Match deleted: ${data.matchId}`, 'info');
+            });
+        }
+
+        function joinMatch() {
+            const matchId = document.getElementById('matchId').value.trim();
+            
+            if (!matchId) {
+                addLog('❌ Please enter a Match ID first!', 'error');
+                return;
+            }
+
+            if (!socket || !socket.connected) {
+                addLog('❌ Not connected to server. Click "Connect to Server" first!', 'error');
+                return;
+            }
+
+            currentMatchId = matchId;
+            socket.emit('join-match', matchId);
+            addLog(`📍 Joining match room: ${matchId}...`, 'info');
+        }
+
+        function leaveMatch() {
+            if (!currentMatchId) {
+                addLog('❌ Not in any match room', 'error');
+                return;
+            }
+
+            socket.emit('leave-match', currentMatchId);
+            addLog(`👋 Left match room: ${currentMatchId}`, 'info');
+            currentMatchId = null;
+            document.getElementById('leaveBtn').disabled = true;
+            document.getElementById('scoreDisplay').classList.remove('active');
+        }
+
+        function displayScore(score) {
+            const scoreContent = document.getElementById('scoreContent');   
+            
+            if (score.team1Score && score.team2Score) {
+                scoreContent.innerHTML = `
+                    <div class="score-row">
+                        <span>🏏 Team 1:</span>
+                        <span>${score.team1Score.runs}/${score.team1Score.wickets} (${score.team1Score.overs} overs)</span>
+                    </div>
+                    <div class="score-row">
+                        <span>🏏 Team 2:</span>
+                        <span>${score.team2Score.runs}/${score.team2Score.wickets} (${score.team2Score.overs} overs)</span>
+                    </div>
+                    <div class="score-row">
+                        <span>📊 Current Inning:</span>
+                        <span>${score.currentInning || 'N/A'}</span>
+                    </div>
+                `;
+            } else {
+                scoreContent.innerHTML = `<div class="score-row">Score: ${JSON.stringify(score)}</div>`;
+            }
+        }
+
+        function clearLogs() {
+            document.getElementById('logBox').innerHTML = '';
+            addLog('Logs cleared', 'info');
+        }
+
+        // Initialize on page load
+        window.addEventListener('load', () => {
+            addLog('🎯 Socket.io Test Page Loaded!', 'success');
+            addLog('👉 Step 1: Click "Connect to Server"', 'info');
+            addLog('👉 Step 2: Click "Join Match Room" (ID already filled)', 'info');
+            addLog('👉 Step 3: Update score via API', 'info');
+        });
+    </script>
+</body>
+</html>
